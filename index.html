@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>ESP32 Robot Control</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <style>
+        body { font-family: sans-serif; text-align: center; background: #222; color: #fff; -webkit-user-select: none; user-select: none; padding: 1em; }
+        #connection, #controls { max-width: 400px; margin: 0 auto; padding: 1em; border: 1px solid #444; border-radius: 8px; margin-bottom: 1em; }
+        input { padding: 10px; font-size: 16px; margin: 5px; background: #333; color: #fff; border: 1px solid #555; }
+        button { margin: 5px; padding: 15px; font-size: 18px; cursor: pointer; border-radius: 8px; border: 1px solid #555; background: #333; color: #fff; }
+        #status { color: #f90; min-height: 1.2em; }
+        #gamepad-status { color: #888; font-style: italic; min-height: 1.2em;}
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+    <h2>ESP32 Robot Controller</h2>
+
+    <div id="connection">
+        <h3>1. Enter Robot IP Address</h3>
+        <input type="text" id="robot-ip" placeholder="e.g., 192.168.1.123">
+        <button id="connect-btn">Connect</button>
+        <p id="status">Status: Disconnected</p>
+    </div>
+
+    <div id="controls" class="hidden">
+        <p id="gamepad-status">Looking for gamepad... (Press a button)</p>
+        <button id="vacuum-btn">Toggle Vacuum (Btn A)</button>
+        <button id="brush-btn">Toggle Brush (Btn B)</button>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const connectBtn = document.getElementById('connect-btn');
+            const ipInput = document.getElementById('robot-ip');
+            const statusEl = document.getElementById('status');
+            const controlsEl = document.getElementById('controls');
+            
+            let robotBaseUrl = '';
+            const keysPressed = { w: false, a: false, s: false, d: false };
+            let lastSentState = {};
+
+            connectBtn.addEventListener('click', () => {
+                let ip = ipInput.value.trim();
+                if (!ip) {
+                    alert('Please enter an IP address.');
+                    return;
+                }
+                robotBaseUrl = `http://${ip}`;
+                statusEl.textContent = 'Connecting...';
+                
+                // Ping the robot to see if it's alive
+                fetch(robotBaseUrl + '/')
+                    .then(response => response.text())
+                    .then(text => {
+                        console.log("Robot says:", text);
+                        statusEl.style.color = '#0f0';
+                        statusEl.textContent = `Connected to ${ip}`;
+                        controlsEl.classList.remove('hidden');
+                        document.getElementById('connection').classList.add('hidden');
+                        initializeControls();
+                    })
+                    .catch(err => {
+                        statusEl.style.color = '#f00';
+                        statusEl.textContent = `Error: Could not connect to ${ip}. Check IP and network.`;
+                    });
+            });
+
+            function initializeControls() {
+                const gamepadStatus = document.getElementById('gamepad-status');
+                const DEADZONE = 0.25;
+                let gamepadIndex;
+                let buttonPressed = {0: false, 1: false}; // A and B buttons
+
+                window.addEventListener("gamepadconnected", (e) => {
+                    gamepadIndex = e.gamepad.index;
+                    gamepadStatus.textContent = `Gamepad connected: ${e.gamepad.id}`;
+                    gamepadLoop();
+                });
+
+                window.addEventListener("gamepaddisconnected", () => {
+                    gamepadStatus.textContent = "Gamepad disconnected.";
+                    gamepadIndex = undefined;
+                });
+
+                document.getElementById('vacuum-btn').addEventListener('click', () => sendCommand('/vacuum'));
+                document.getElementById('brush-btn').addEventListener('click', () => sendCommand('/brush'));
+
+                const sendCommand = (endpoint) => {
+                    if (!robotBaseUrl) return;
+                    fetch(robotBaseUrl + endpoint).catch(err => console.error("Send error:", err));
+                };
+
+                const updateMovement = () => {
+                    const stateJSON = JSON.stringify(keysPressed);
+                    if (stateJSON === lastSentState) return;
+                    lastSentState = stateJSON;
+                    const { w, a, s, d } = keysPressed;
+                    sendCommand(`/update-drive?w=${w}&a=${a}&s=${s}&d=${d}`);
+                };
+
+                function gamepadLoop() {
+                    if (gamepadIndex === undefined) return;
+                    const gamepad = navigator.getGamepads()[gamepadIndex];
+                    if (!gamepad) return;
+
+                    keysPressed.w = gamepad.axes[1] < -DEADZONE;
+                    keysPressed.s = gamepad.axes[1] > DEADZONE;
+                    keysPressed.a = gamepad.axes[0] < -DEADZONE;
+                    keysPressed.d = gamepad.axes[0] > DEADZONE;
+                    
+                    if (gamepad.buttons[0].pressed && !buttonPressed[0]) {
+                        sendCommand('/vacuum');
+                        buttonPressed[0] = true;
+                    } else if (!gamepad.buttons[0].pressed) {
+                        buttonPressed[0] = false;
+                    }
+
+                    if (gamepad.buttons[1].pressed && !buttonPressed[1]) {
+                        sendCommand('/brush');
+                        buttonPressed[1] = true;
+                    } else if (!gamepad.buttons[1].pressed) {
+                        buttonPressed[1] = false;
+                    }
+
+                    updateMovement();
+                    requestAnimationFrame(gamepadLoop);
+                }
+            }
+        });
+    </script>
+</body>
+</html>
